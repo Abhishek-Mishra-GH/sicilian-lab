@@ -1,0 +1,1 @@
+import {tasks} from './dist/course.js';import {Chess} from './dist/chess.js';for(let t of tasks){let c=new Chess();try{for(let m of (t.pre+' '+t.answer).split(' '))c.move(m,{strict:true});if(c.turn()!='w')throw Error('turn')}catch(e){console.log(t.title,e.message)}}console.log(tasks.length)
