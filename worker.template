@@ -1,0 +1,48 @@
+// Precache only fixed local application files. Never store account, API or game data.
+const base=self.registration.scope
+const url=name=>new URL(name,base).href
+const files=new Map(Object.keys(ASSETS).map(name=>[url(name),name]))
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+  const cache=await caches.open(CACHE)
+  try{
+    const results=await Promise.allSettled(Object.entries(ASSETS).map(async ([path,integrity])=>{
+      try{
+        const request=new Request(url(path),{cache:'reload',mode:'same-origin',credentials:'same-origin',integrity})
+        const response=path==='index.html'?new Response(SHELL,{headers:{'Content-Type':'text/html; charset=utf-8'}}):await fetch(request)
+        if(!response.ok)throw Error('Not available')
+        await cache.put(url(path),response)
+      }catch(error){throw Error(path)}
+    }))
+    const errors=results.filter(r=>r.status==='rejected').map(r=>r.reason.message)
+    if(errors.length){
+      const pages=await self.clients.matchAll({includeUncontrolled:true,type:'window'})
+      for(const page of pages)page.postMessage({cacheFailure:errors.join(', ')})
+      throw Error('Incomplete cache')
+    }
+    await self.skipWaiting()
+  }catch(error){await caches.delete(CACHE);throw error}
+})()))
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+  for(const name of await caches.keys())if(name.startsWith('chessroom-')&&name!==CACHE)await caches.delete(name)
+  await self.clients.claim()
+})()))
+self.addEventListener('message',event=>{
+  if(event.data!=='check'||!event.ports[0])return
+  event.waitUntil((async()=>{
+    const cache=await caches.open(CACHE)
+    const keys=await cache.keys()
+    if(keys.length===files.size&&keys.every(r=>files.has(r.url)))event.ports[0].postMessage('cached')
+  })())
+})
+self.addEventListener('fetch',event=>{
+  const req=event.request
+  if(req.method!=='GET')return
+  const target=new URL(req.url)
+  if(target.origin!==self.location.origin)return
+  if(req.mode==='navigate'&&(target.pathname===new URL(base).pathname||target.pathname===new URL('index.html',base).pathname)){
+    event.respondWith(caches.open(CACHE).then(c=>c.match(url('index.html'),{ignoreVary:true})).then(hit=>hit||fetch(req)))
+    return
+  }
+  if(!files.has(target.href))return
+  event.respondWith(caches.open(CACHE).then(c=>c.match(target.href,{ignoreVary:true})).then(hit=>hit||fetch(req)))
+})
